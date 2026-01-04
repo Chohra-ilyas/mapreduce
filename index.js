@@ -46,14 +46,14 @@ redis.on("error", (err) => console.error("Redis error:", err));
     });
   }
 
-  // 🧠 Traffic classification
+  //Traffic classification
   function classify(cars) {
     if (cars < 12000) return "Faible";
     if (cars <= 13500) return "Moyenne";
     return "Élevée";
   }
 
-  // 📥 Load file → Redis
+  //Load file → Redis
   async function loadFileToRedis() {
     console.log("🔄 Updating Redis from file...");
 
@@ -90,7 +90,7 @@ redis.on("error", (err) => console.error("Redis error:", err));
     await loadFileToRedis();
   });
 
-  // 🌐 REST API
+  //REST API
   app.get("/traffic", async (req, res) => {
     const data = await redis.hGetAll("traffic");
     res.json(data);
