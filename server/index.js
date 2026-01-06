@@ -1,10 +1,11 @@
 const fs = require("fs");
 const readline = require("readline");
+const path = require("path");
 const { createClient } = require("redis");
-const WebSocket = require("ws");
 const express = require("express");
+const cors = require("cors");
+const { Server } = require("socket.io");
 require("dotenv").config();
-
 
 const FILE_PATH = "\\\\wsl.localhost\\Ubuntu\\home\\ilyas\\traffic_result.txt";
 
@@ -16,64 +17,72 @@ const redis = createClient({
   password: process.env.REDIS_PASSWORD,
   socket: {
     host: process.env.REDIS_HOST,
-    port: process.env.REDIS_PORT
-  }
+    port: Number(process.env.REDIS_PORT),
+  },
 });
 
 redis.on("error", (err) => console.error("Redis error:", err));
 
-/* =======================
-   MAIN ASYNC APP
-======================= */
 (async () => {
   await redis.connect();
   console.log("✅ Connected to Redis Cloud");
 
-  // Express
   const app = express();
-  const server = app.listen(process.env.PORT, () =>
-    console.log("🚀 Backend running on http://localhost:3000")
+
+  // ========= CORS =========
+  app.use(
+    cors({
+      origin: "*", // allow all origins, you can restrict to your frontend later
+    })
   );
 
-  // WebSocket
-  const wss = new WebSocket.Server({ server });
+  const server = app.listen(process.env.PORT, () =>
+    console.log(`🚀 Backend running on http://localhost:${process.env.PORT}`)
+  );
+
+  // Initialize Socket.IO with CORS
+  const io = new Server(server, {
+    cors: {
+      origin: "*",
+      methods: ["GET", "POST"],
+    },
+  });
+
+  // Socket.IO connection handling
+  io.on("connection", (socket) => {
+    console.log("✅ Client connected:", socket.id);
+
+    socket.on("disconnect", () => {
+      console.log("❌ Client disconnected:", socket.id);
+    });
+  });
 
   function broadcast(data) {
-    wss.clients.forEach((client) => {
-      if (client.readyState === WebSocket.OPEN) {
-        client.send(JSON.stringify(data));
-      }
-    });
+    io.emit("traffic-update", data);
   }
 
-  //Traffic classification
   function classify(cars) {
     if (cars < 12000) return "Faible";
     if (cars <= 13500) return "Moyenne";
     return "Élevée";
   }
 
-  //Load file → Redis
   async function loadFileToRedis() {
-    console.log("🔄 Updating Redis from file...");
-
     await redis.del("traffic");
 
     const rl = readline.createInterface({
       input: fs.createReadStream(FILE_PATH),
-      crlfDelay: Infinity
+      crlfDelay: Infinity,
     });
 
     for await (const line of rl) {
       if (!line.trim()) continue;
 
-      const [city, cars] = line.trim().split(/\s+/);
-      const number = parseInt(cars);
-
+      const [city, cars] = line.split(/\s+/);
       const data = {
         city,
-        cars: number,
-        status: classify(number)
+        cars: Number(cars),
+        status: classify(Number(cars)),
       };
 
       await redis.hSet("traffic", city, JSON.stringify(data));
@@ -81,21 +90,15 @@ redis.on("error", (err) => console.error("Redis error:", err));
 
     const all = await redis.hGetAll("traffic");
     broadcast(all);
-
-    console.log("✅ Redis updated & frontend notified");
+    console.log("📡 Data sent to frontend");
   }
 
-  fs.watchFile(FILE_PATH, { interval: 1000 }, async () => {
-    console.log("📢 traffic_result.txt changed");
-    await loadFileToRedis();
-  });
+  fs.watchFile(FILE_PATH, { interval: 1000 }, loadFileToRedis);
 
-  //REST API
-  app.get("/traffic", async (req, res) => {
+  app.get("/traffic", async (_, res) => {
     const data = await redis.hGetAll("traffic");
     res.json(data);
   });
 
-  // First load
   await loadFileToRedis();
 })();
